@@ -313,6 +313,7 @@
 #include "libavcodec/defs.h"
 #include "libavcodec/packet.h"
 
+#include "libavutil/channel_layout.h"
 #include "libavutil/dict.h"
 #include "libavutil/log.h"
 
@@ -1147,6 +1148,15 @@ typedef struct AVStreamGroupTREF {
     unsigned int metadata_index;
 } AVStreamGroupTREF;
 
+typedef struct AVStreamGroupMultiChannel {
+    const AVClass *av_class;
+
+    /**
+     * Output channel layout for the merged stream.
+     */
+    AVChannelLayout ch_layout;
+} AVStreamGroupMultiChannel;
+
 enum AVStreamGroupParamsType {
     AV_STREAM_GROUP_PARAMS_NONE,
     AV_STREAM_GROUP_PARAMS_IAMF_AUDIO_ELEMENT,
@@ -1155,6 +1165,7 @@ enum AVStreamGroupParamsType {
     AV_STREAM_GROUP_PARAMS_LCEVC,
     AV_STREAM_GROUP_PARAMS_TREF,
     AV_STREAM_GROUP_PARAMS_DOLBY_VISION,
+    AV_STREAM_GROUP_PARAMS_MULTICHANNEL,
 };
 
 struct AVIAMFAudioElement;
@@ -1205,6 +1216,7 @@ typedef struct AVStreamGroup {
         struct AVStreamGroupLCEVC *lcevc;
 #endif
         struct AVStreamGroupTREF *tref;
+        struct AVStreamGroupMultiChannel *mc;
     } params;
 
     /**

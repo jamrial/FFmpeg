@@ -387,6 +387,22 @@ static const AVClass layered_video_class = {
     .version    = LIBAVUTIL_VERSION_INT,
     .option     = layered_video_options,
 };
+#undef FLAGS
+
+#define FLAGS AV_OPT_FLAG_ENCODING_PARAM | AV_OPT_FLAG_AUDIO_PARAM
+#define OFFSET(x) offsetof(AVStreamGroupMultiChannel, x)
+static const AVOption multi_channel_options[] = {
+    { "ch_layout", "Output channel layout", OFFSET(ch_layout),
+        AV_OPT_TYPE_CHLAYOUT, { .str = NULL }, 0, 0, FLAGS },
+    { NULL },
+};
+#undef OFFSET
+
+static const AVClass multi_channel_class = {
+    .class_name = "AVStreamGroupMultiChannel",
+    .version    = LIBAVUTIL_VERSION_INT,
+    .option     = multi_channel_options,
+};
 
 static void *stream_group_child_next(void *obj, void *prev)
 {
@@ -404,6 +420,8 @@ static void *stream_group_child_next(void *obj, void *prev)
         case AV_STREAM_GROUP_PARAMS_LCEVC:
         case AV_STREAM_GROUP_PARAMS_DOLBY_VISION:
             return stg->params.layered_video;
+        case AV_STREAM_GROUP_PARAMS_MULTICHANNEL:
+            return stg->params.mc;
         default:
             break;
         }
@@ -437,6 +455,9 @@ static const AVClass *stream_group_child_iterate(void **opaque)
     case AV_STREAM_GROUP_PARAMS_LCEVC:
     case AV_STREAM_GROUP_PARAMS_DOLBY_VISION:
         ret = &layered_video_class;
+        break;
+    case AV_STREAM_GROUP_PARAMS_MULTICHANNEL:
+        ret = &multi_channel_class;
         break;
     default:
         break;
@@ -521,6 +542,13 @@ AVStreamGroup *avformat_stream_group_create(AVFormatContext *s,
             goto fail;
         stg->params.layered_video->av_class = &layered_video_class;
         av_opt_set_defaults(stg->params.layered_video);
+        break;
+    case AV_STREAM_GROUP_PARAMS_MULTICHANNEL:
+        stg->params.mc = av_mallocz(sizeof(*stg->params.mc));
+        if (!stg->params.mc)
+            goto fail;
+        stg->params.mc->av_class = &multi_channel_class;
+        av_opt_set_defaults(stg->params.mc);
         break;
     default:
         goto fail;

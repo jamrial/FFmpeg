@@ -2077,6 +2077,56 @@ static int istg_parse_lcevc(const OptionsContext *o, Demuxer *d, DemuxStreamGrou
     return 0;
 }
 
+static int istg_parse_mc(const OptionsContext *o, Demuxer *d, InputStreamGroup *istg)
+{
+    InputFile *f = &d->f;
+    AVStreamGroup *stg = istg->stg;
+    const AVStreamGroupMultiChannel *mc = stg->params.mc;
+    AVBPrint bp;
+    char *graph_str;
+    int nb_channels = 0, ret = 0;
+
+    for (int i = 0; i < stg->nb_streams; i++) {
+        if (!av_channel_layout_check(&mc->ch_layout)) {
+            ret = AVERROR_BUG;
+            break;
+        }
+        nb_channels += stg->streams[i]->codecpar->ch_layout.nb_channels;
+    }
+
+    if (nb_channels != mc->ch_layout.nb_channels)
+        ret = AVERROR_BUG;
+
+    if (ret < 0) {
+        av_log(istg, AV_LOG_FATAL, "A demuxer exported an invalid multichannel stream group. "
+                                   "This is a bug, please report it.\n");
+        return ret;
+    }
+
+    av_bprint_init(&bp, 0, AV_BPRINT_SIZE_UNLIMITED);
+    for (int i = 0; i < stg->nb_streams; i++)
+        av_bprintf(&bp, "[%d:g:%d:%d]", f->index, stg->index, i);
+    av_bprintf(&bp, "amerge=inputs=%d:layout_mode=normal[%d:g:%d]",
+               stg->nb_streams, f->index, stg->index);
+    ret = av_bprint_finalize(&bp, &graph_str);
+    if (ret < 0)
+        return ret;
+
+    ret = fg_create(NULL, &graph_str, d->sch, NULL);
+    if (ret < 0)
+        goto fail;
+
+    istg->fg = filtergraphs[nb_filtergraphs-1];
+    istg->fg->is_internal = 1;
+
+    ret = 0;
+fail:
+    if (ret < 0)
+        av_freep(&graph_str);
+
+    return ret;
+}
+
 static int istg_add(const OptionsContext *o, Demuxer *d, AVStreamGroup *stg)
 {
     InputFile *f = &d->f;
@@ -2111,6 +2161,11 @@ static int istg_add(const OptionsContext *o, Demuxer *d, AVStreamGroup *stg)
         break;
     case AV_STREAM_GROUP_PARAMS_LCEVC:
         ret = istg_parse_lcevc(o, d, dsg);
+        if (ret < 0)
+            return ret;
+        break;
+    case AV_STREAM_GROUP_PARAMS_MULTICHANNEL:
+        ret = istg_parse_mc(o, d, istg);
         if (ret < 0)
             return ret;
         break;
