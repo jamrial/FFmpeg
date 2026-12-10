@@ -383,6 +383,8 @@ int ff_default_get_supported_config(const struct AVCodecContext *avctx,
 #define ENABLE_DEPRECATION_WARNINGS
 #endif
 
+#define CODEC_FLAG_RECON_FRAME (AV_CODEC_FLAG_RECON_FRAME|AV_CODEC_FLAG_RECON_FRAME_REORDERED)
+
 #define CODEC_CH_LAYOUTS(...) CODEC_CH_LAYOUTS_ARRAY(((const AVChannelLayout[]) { __VA_ARGS__, { 0 } }))
 #define CODEC_CH_LAYOUTS_ARRAY(array) CODEC_ARRAY(ch_layouts, (array))
 

@@ -997,7 +997,7 @@ static av_cold int aom_init(AVCodecContext *avctx,
            return ret;
     }
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
         ctx->recon_frame = av_frame_alloc();
         if (!ctx->recon_frame)
             return AVERROR(ENOMEM);
@@ -1318,7 +1318,7 @@ static int aom_encode(AVCodecContext *avctx, AVPacket *pkt,
 
     *got_packet = !!coded_size;
 
-    if (*got_packet && avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (*got_packet && avctx->flags & CODEC_FLAG_RECON_FRAME) {
         struct aom_image img;
 
         av_frame_unref(ctx->recon_frame);

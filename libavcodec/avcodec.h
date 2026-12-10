@@ -297,6 +297,29 @@ typedef struct RcOverride{
  */
 #define AV_CODEC_FLAG_LOOP_FILTER     (1 << 11)
 /**
+ * Request the encoder to output reconstructed frames, i.e.\ frames that would
+ * be produced by decoding the encoded bitstream. These frames may be retrieved
+ * by calling avcodec_receive_frame() after successful calls to
+ * avcodec_receive_packet().
+ *
+ * Should only be used with encoders flagged with the
+ * @ref AV_CODEC_CAP_ENCODER_RECON_FRAME capability, and may not be used in
+ * conjunction with @ref AV_CODEC_FLAG_RECON_FRAME.
+ *
+ * @note
+ * Each reconstructed frame returned by the encoder is in presentation order.
+ *
+ * @note
+ * Frame parameters (like pixel format or dimensions) do not have to match the
+ * AVCodecContext values. Make sure to use the values from the returned frame.
+ *
+ * @note
+ * Encoders will buffer a limited amount of frames after they are generated.
+ * Callers should fetch them as they request encoded packets. Otherwise, the
+ * oldest buffered ones will eventually be discarded.
+ */
+#define AV_CODEC_FLAG_RECON_FRAME_REORDERED (1 << 12)
+/**
  * Only decode/encode grayscale.
  */
 #define AV_CODEC_FLAG_GRAY            (1 << 13)
