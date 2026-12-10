@@ -199,7 +199,7 @@ int avcodec_encode_subtitle(AVCodecContext *avctx, uint8_t *buf, int buf_size,
     }
     av_assert0(buf_size >= 0);
 
-    ret = ffcodec(avctx->codec)->cb.encode_sub(avctx, buf, buf_size, sub);
+    ret = ffcodec(avctx->codec)->cbe.encode_sub(avctx, buf, buf_size, sub);
     avctx->frame_num++;
     return ret;
 }
@@ -238,7 +238,7 @@ int ff_encode_encode_cb(AVCodecContext *avctx, AVPacket *avpkt,
     const FFCodec *const codec = ffcodec(avctx->codec);
     int ret;
 
-    ret = codec->cb.encode(avctx, avpkt, frame, got_packet);
+    ret = codec->cbe.encode(avctx, avpkt, frame, got_packet);
     emms_c();
     av_assert0(ret <= 0);
 
@@ -318,7 +318,7 @@ static int encode_simple_internal(AVCodecContext *avctx, AVPacket *avpkt)
 
     got_packet = 0;
 
-    av_assert0(codec->cb_type == FF_CODEC_CB_TYPE_ENCODE);
+    av_assert0(codec->cbe_type == FF_CODEC_CB_TYPE_ENCODE);
 
     if (CONFIG_FRAME_THREAD_ENCODER && avci->frame_thread_encoder)
         /* This will unref frame. */
@@ -363,8 +363,8 @@ static int encode_receive_packet_internal(AVCodecContext *avctx, AVPacket *avpkt
             return AVERROR(EINVAL);
     }
 
-    if (ffcodec(avctx->codec)->cb_type == FF_CODEC_CB_TYPE_RECEIVE_PACKET) {
-        ret = ffcodec(avctx->codec)->cb.receive_packet(avctx, avpkt);
+    if (ffcodec(avctx->codec)->cbe_type == FF_CODEC_CB_TYPE_RECEIVE_PACKET) {
+        ret = ffcodec(avctx->codec)->cbe.receive_packet(avctx, avpkt);
         if (ret < 0)
             av_packet_unref(avpkt);
         else
@@ -779,7 +779,7 @@ int ff_encode_preinit(AVCodecContext *avctx)
     if (avctx->codec_descriptor->props & AV_CODEC_PROP_INTRA_ONLY)
         ec->intra_only_flag = AV_PKT_FLAG_KEY;
 
-    if (ffcodec(avctx->codec)->cb_type == FF_CODEC_CB_TYPE_ENCODE) {
+    if (ffcodec(avctx->codec)->cbe_type == FF_CODEC_CB_TYPE_ENCODE) {
         avci->in_frame = av_frame_alloc();
         if (!avci->in_frame)
             return AVERROR(ENOMEM);

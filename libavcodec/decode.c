@@ -446,7 +446,7 @@ static inline int decode_simple_internal(AVCodecContext *avctx, AVFrame *frame, 
 
     frame->pict_type = dc->initial_pict_type;
     frame->flags    |= dc->intra_only_flag;
-    consumed = codec->cb.decode(avctx, frame, &got_frame, pkt);
+    consumed = codec->cbd.decode(avctx, frame, &got_frame, pkt);
 
     if (!(codec->caps_internal & FF_CODEC_CAP_SETS_PKT_DTS))
         frame->pkt_dts = pkt->dts;
@@ -621,11 +621,11 @@ int ff_decode_receive_frame_internal(AVCodecContext *avctx, AVFrame *frame)
 
     av_assert0(!frame->buf[0]);
 
-    if (codec->cb_type == FF_CODEC_CB_TYPE_RECEIVE_FRAME) {
+    if (codec->cbd_type == FF_CODEC_CB_TYPE_RECEIVE_FRAME) {
         while (1) {
             frame->pict_type = dc->initial_pict_type;
             frame->flags    |= dc->intra_only_flag;
-            ret = codec->cb.receive_frame(avctx, frame);
+            ret = codec->cbd.receive_frame(avctx, frame);
             emms_c();
             if (!ret) {
                 if (avctx->codec->type == AVMEDIA_TYPE_AUDIO) {
@@ -944,7 +944,7 @@ int avcodec_decode_subtitle2(AVCodecContext *avctx, AVSubtitle *sub,
     }
     if (!avctx->codec)
         return AVERROR(EINVAL);
-    if (ffcodec(avctx->codec)->cb_type != FF_CODEC_CB_TYPE_DECODE_SUB) {
+    if (ffcodec(avctx->codec)->cbd_type != FF_CODEC_CB_TYPE_DECODE_SUB) {
         av_log(avctx, AV_LOG_ERROR, "Codec not subtitle decoder\n");
         return AVERROR(EINVAL);
     }
@@ -963,7 +963,7 @@ int avcodec_decode_subtitle2(AVCodecContext *avctx, AVSubtitle *sub,
         if (avctx->pkt_timebase.num && avpkt->pts != AV_NOPTS_VALUE)
             sub->pts = av_rescale_q(avpkt->pts,
                                     avctx->pkt_timebase, AV_TIME_BASE_Q);
-        ret = ffcodec(avctx->codec)->cb.decode_sub(avctx, sub, got_sub_ptr, pkt);
+        ret = ffcodec(avctx->codec)->cbd.decode_sub(avctx, sub, got_sub_ptr, pkt);
         av_packet_unref(avci->buffer_pkt);
         if (ret < 0) {
             *got_sub_ptr = 0;
