@@ -371,6 +371,10 @@ int ff_default_get_supported_config(const struct AVCodecContext *avctx,
     .cbe_type           = FF_CODEC_CB_TYPE_RECEIVE_PACKET,\
     .cbe.receive_packet = (func)
 
+#define FF_CODEC_RECON_RECEIVE_FRAME_CB(func)             \
+    .cbd_type          = FF_CODEC_CB_TYPE_RECEIVE_FRAME,  \
+    .cbd.receive_frame = (func)
+
 #ifdef __clang__
 #define DISABLE_DEPRECATION_WARNINGS FF_DISABLE_DEPRECATION_WARNINGS
 #define ENABLE_DEPRECATION_WARNINGS  FF_ENABLE_DEPRECATION_WARNINGS

@@ -126,6 +126,8 @@ typedef struct X264Context {
     int roi_warned;
 
     int mb_info;
+
+    AVFrame *recon_frame;
 } X264Context;
 
 static void X264_log(void *p, int level, const char *fmt, va_list args)
@@ -641,28 +643,29 @@ static int X264_frame(AVCodecContext *ctx, AVPacket *pkt, const AVFrame *frame,
             return AVERROR_EXTERNAL;
 
         if (nnal && (ctx->flags & AV_CODEC_FLAG_RECON_FRAME)) {
-            AVCodecInternal *avci = ctx->internal;
+            av_frame_unref(x4->recon_frame);
 
-            av_frame_unref(avci->recon_frame);
-
-            avci->recon_frame->format = csp_to_pixfmt(pic_out.img.i_csp);
-            if (avci->recon_frame->format == AV_PIX_FMT_NONE) {
+            x4->recon_frame->format = csp_to_pixfmt(pic_out.img.i_csp);
+            if (x4->recon_frame->format == AV_PIX_FMT_NONE) {
                 av_log(ctx, AV_LOG_ERROR,
                        "Unhandled reconstructed frame colorspace: %d\n",
                        pic_out.img.i_csp);
                 return AVERROR(ENOSYS);
             }
 
-            avci->recon_frame->width  = ctx->width;
-            avci->recon_frame->height = ctx->height;
+            x4->recon_frame->time_base  = ctx->time_base;
+            x4->recon_frame->pts     = pic_out.i_pts;
+            x4->recon_frame->pkt_dts = pic_out.i_dts;
+            x4->recon_frame->width  = ctx->width;
+            x4->recon_frame->height = ctx->height;
             for (int i = 0; i < pic_out.img.i_plane; i++) {
-                avci->recon_frame->data[i]     = pic_out.img.plane[i];
-                avci->recon_frame->linesize[i] = pic_out.img.i_stride[i];
+                x4->recon_frame->data[i]     = pic_out.img.plane[i];
+                x4->recon_frame->linesize[i] = pic_out.img.i_stride[i];
             }
 
-            ret = av_frame_make_writable(avci->recon_frame);
+            ret = av_frame_make_writable(x4->recon_frame);
             if (ret < 0) {
-                av_frame_unref(avci->recon_frame);
+                av_frame_unref(x4->recon_frame);
                 return ret;
             }
         }
@@ -754,6 +757,19 @@ static int X264_frame(AVCodecContext *ctx, AVPacket *pkt, const AVFrame *frame,
     return 0;
 }
 
+static int X264_receive_frame(AVCodecContext *ctx, AVFrame *frame)
+{
+    X264Context *x4 = ctx->priv_data;
+    AVFrame *recon_frame = x4->recon_frame;
+
+    if (!recon_frame->buf[0])
+        return AVERROR(EAGAIN);
+
+    av_frame_move_ref(frame, recon_frame);
+
+    return 0;
+};
+
 static void X264_flush(AVCodecContext *avctx)
 {
     X264Context *x4 = avctx->priv_data;
@@ -781,6 +797,8 @@ static av_cold int X264_close(AVCodecContext *avctx)
     for (int i = 0; i < x4->nb_reordered_opaque; i++)
         opaque_uninit(&x4->reordered_opaque[i]);
     av_freep(&x4->reordered_opaque);
+
+    av_frame_free(&x4->recon_frame);
 
 #if X264_BUILD >= 161
     x264_param_cleanup(&x4->params);
@@ -1445,6 +1463,12 @@ static av_cold int X264_init(AVCodecContext *avctx)
         return AVERROR(ENOMEM);
     }
 
+    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+        x4->recon_frame = av_frame_alloc();
+        if (!x4->recon_frame)
+            return AVERROR(ENOMEM);
+    }
+
     return 0;
 }
 
@@ -1637,6 +1661,7 @@ const FFCodec ff_libx264_encoder = {
     .priv_data_size   = sizeof(X264Context),
     .init             = X264_init,
     FF_CODEC_ENCODE_CB(X264_frame),
+    FF_CODEC_RECON_RECEIVE_FRAME_CB(X264_receive_frame),
     .flush            = X264_flush,
     .close            = X264_close,
     .defaults         = x264_defaults,

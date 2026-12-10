@@ -791,10 +791,6 @@ int ff_encode_preinit(AVCodecContext *avctx)
                    "from an encoder not supporting it\n");
             return AVERROR(ENOSYS);
         }
-
-        avci->recon_frame = av_frame_alloc();
-        if (!avci->recon_frame)
-            return AVERROR(ENOMEM);
     }
 
     for (int i = 0; ff_sd_global_map[i].packet < AV_PKT_DATA_NB; i++) {
@@ -866,14 +862,19 @@ int ff_encode_alloc_frame(AVCodecContext *avctx, AVFrame *frame)
 int ff_encode_receive_frame(AVCodecContext *avctx, AVFrame *frame)
 {
     AVCodecInternal *avci = avctx->internal;
+    const FFCodec *const codec = ffcodec(avctx->codec);
+    int ret = 0;
 
-    if (!avci->recon_frame)
+    if (!(avctx->flags & AV_CODEC_FLAG_RECON_FRAME))
         return AVERROR(EINVAL);
-    if (!avci->recon_frame->buf[0])
-        return avci->draining_done ? AVERROR_EOF : AVERROR(EAGAIN);
+    av_assert0(codec->cbd_type == FF_CODEC_CB_TYPE_RECEIVE_FRAME);
 
-    av_frame_move_ref(frame, avci->recon_frame);
-    return 0;
+    av_frame_unref(frame);
+    ret = codec->cbd.receive_frame(avctx, frame);
+    if (ret == AVERROR(EAGAIN) && avci->draining_done)
+        ret = AVERROR_EOF;
+
+    return ret;
 }
 
 void ff_encode_flush_buffers(AVCodecContext *avctx)
@@ -882,8 +883,6 @@ void ff_encode_flush_buffers(AVCodecContext *avctx)
 
     if (avci->in_frame)
         av_frame_unref(avci->in_frame);
-    if (avci->recon_frame)
-        av_frame_unref(avci->recon_frame);
 }
 
 AVCodecInternal *ff_encode_internal_alloc(void)
