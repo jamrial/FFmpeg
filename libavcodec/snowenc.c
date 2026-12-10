@@ -70,6 +70,8 @@ typedef struct SnowEncContext {
 
     uint8_t *emu_edge_buffer;
 
+    AVFrame *recon_frame;
+
     IDWTELEM obmc_scratchpad[MB_SIZE * MB_SIZE * 12 * 2];
 } SnowEncContext;
 
@@ -302,6 +304,12 @@ static av_cold int encode_init(AVCodecContext *avctx)
             if (!s->ref_mvs[i] || !s->ref_scores[i])
                 return AVERROR(ENOMEM);
         }
+    }
+
+    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+        enc->recon_frame = av_frame_alloc();
+        if (!enc->recon_frame)
+            return AVERROR(ENOMEM);
     }
 
     return 0;
@@ -1772,7 +1780,6 @@ static int encode_frame(AVCodecContext *avctx, AVPacket *pkt,
     SnowContext *const s = &enc->com;
     MPVEncContext *const mpv = &enc->m.s;
     RangeCoder * const c= &s->c;
-    AVCodecInternal *avci = avctx->internal;
     AVFrame *pic;
     const int width= s->avctx->width;
     const int height= s->avctx->height;
@@ -2077,7 +2084,7 @@ redo_frame:
                                   (s->avctx->flags&AV_CODEC_FLAG_PSNR) ? SNOW_MAX_PLANES : 0,
                                   s->current_picture->pict_type);
     if (s->avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
-        av_frame_replace(avci->recon_frame, s->current_picture);
+        av_frame_replace(enc->recon_frame, s->current_picture);
     }
 
     pkt->size = ff_rac_terminate(c, 0);
@@ -2087,6 +2094,18 @@ redo_frame:
 
     return 0;
 }
+
+static int receive_frame(AVCodecContext *avctx, AVFrame *frame)
+{
+    SnowEncContext *ctx = avctx->priv_data;
+
+    if (!ctx->recon_frame->buf[0])
+        return AVERROR(EAGAIN);
+
+    av_frame_move_ref(frame, ctx->recon_frame);
+
+    return 0;
+};
 
 static av_cold int encode_end(AVCodecContext *avctx)
 {
@@ -2105,6 +2124,8 @@ static av_cold int encode_end(AVCodecContext *avctx)
     enc->m.s.me.temp = NULL;
     av_freep(&enc->m.s.me.scratchpad);
     av_freep(&enc->emu_edge_buffer);
+
+    av_frame_free(&enc->recon_frame);
 
     av_freep(&avctx->stats_out);
 
@@ -2153,6 +2174,7 @@ const FFCodec ff_snow_encoder = {
     .priv_data_size = sizeof(SnowEncContext),
     .init           = encode_init,
     FF_CODEC_ENCODE_CB(encode_frame),
+    FF_CODEC_RECON_RECEIVE_FRAME_CB(receive_frame),
     .close          = encode_end,
     CODEC_PIXFMTS(AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV410P, AV_PIX_FMT_YUV444P,
                   AV_PIX_FMT_GRAY8),

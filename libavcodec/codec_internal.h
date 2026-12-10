@@ -412,6 +412,10 @@ int ff_default_get_supported_config(const struct AVCodecContext *avctx,
     .cbe_type           = FF_CODEC_CB_TYPE_RECEIVE_PACKET,\
     .cbe.receive_packet = (func)
 
+#define FF_CODEC_RECON_RECEIVE_FRAME_CB(func)             \
+    .cbd_type          = FF_CODEC_CB_TYPE_RECEIVE_FRAME,  \
+    .cbd.receive_frame = (func)
+
 #define CODEC_CH_LAYOUTS(...) CODEC_CH_LAYOUTS_ARRAY(((const AVChannelLayout[]) { __VA_ARGS__, { 0 } }))
 #define CODEC_CH_LAYOUTS_ARRAY(array) CODEC_ARRAY(ch_layouts, (array))
 

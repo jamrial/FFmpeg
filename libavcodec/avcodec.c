@@ -462,7 +462,6 @@ av_cold void ff_codec_close(AVCodecContext *avctx)
 
         av_packet_free(&avci->in_pkt);
         av_frame_free(&avci->in_frame);
-        av_frame_free(&avci->recon_frame);
 
         av_refstruct_unref(&avci->pool);
         av_refstruct_pool_uninit(&avci->progress_frame_pool);

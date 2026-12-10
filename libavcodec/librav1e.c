@@ -41,6 +41,7 @@ typedef struct librav1eContext {
 
     RaContext *ctx;
     AVFrame *frame;
+    AVFrame *recon_frame;
     RaFrame *rframe;
 
     uint8_t *pass_data;
@@ -185,6 +186,7 @@ static av_cold int librav1e_encode_close(AVCodecContext *avctx)
     }
 
     av_frame_free(&ctx->frame);
+    av_frame_free(&ctx->recon_frame);
     av_freep(&ctx->pass_data);
 
     return 0;
@@ -201,6 +203,12 @@ static av_cold int librav1e_encode_init(AVCodecContext *avctx)
     ctx->frame = av_frame_alloc();
     if (!ctx->frame)
         return AVERROR(ENOMEM);
+
+    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+        ctx->recon_frame = av_frame_alloc();
+        if (!ctx->recon_frame)
+            return AVERROR(ENOMEM);
+    }
 
     cfg = rav1e_config_default();
     if (!cfg) {
@@ -577,8 +585,7 @@ retry:
     frame_data_free(fd);
 
     if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
-        AVCodecInternal *avci = avctx->internal;
-        AVFrame *frame = avci->recon_frame;
+        AVFrame *frame = ctx->recon_frame;
         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(avctx->pix_fmt);
 
         av_frame_unref(frame);
@@ -586,6 +593,9 @@ retry:
         frame->format = avctx->pix_fmt;
         frame->width  = avctx->width;
         frame->height = avctx->height;
+        frame->pts       = pkt->pts;
+        frame->pkt_dts   = pkt->dts;
+        frame->time_base = pkt->time_base;
 
         ret = ff_encode_alloc_frame(avctx, frame);
         if (ret < 0) {
@@ -605,6 +615,18 @@ retry:
 
     return 0;
 }
+
+static int librav1e_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+{
+    librav1eContext *ctx = avctx->priv_data;
+
+    if (!ctx->recon_frame->buf[0])
+        return AVERROR(EAGAIN);
+
+    av_frame_move_ref(frame, ctx->recon_frame);
+
+    return 0;
+};
 
 #define OFFSET(x) offsetof(librav1eContext, x)
 #define VE AV_OPT_FLAG_VIDEO_PARAM | AV_OPT_FLAG_ENCODING_PARAM
@@ -658,6 +680,7 @@ const FFCodec ff_librav1e_encoder = {
     .p.id           = AV_CODEC_ID_AV1,
     .init           = librav1e_encode_init,
     FF_CODEC_RECEIVE_PACKET_CB(librav1e_receive_packet),
+    FF_CODEC_RECON_RECEIVE_FRAME_CB(librav1e_receive_frame),
     .close          = librav1e_encode_close,
     .priv_data_size = sizeof(librav1eContext),
     .p.priv_class   = &class,

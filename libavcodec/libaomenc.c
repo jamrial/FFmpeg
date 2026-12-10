@@ -180,6 +180,7 @@ typedef struct AOMEncoderContext {
     int enable_dist_wtd_comp;
     int enable_dual_filter;
     AVDictionary *aom_params;
+    AVFrame *recon_frame;
 } AOMContext;
 
 #define OFFSET(x) offsetof(AOMContext, x)
@@ -558,6 +559,7 @@ static av_cold int aom_free(AVCodecContext *avctx)
     av_freep(&ctx->twopass_stats.buf);
     av_freep(&avctx->stats_out);
     free_frame_list(ctx->coded_frame_list);
+    av_frame_free(&ctx->recon_frame);
     av_bsf_free(&ctx->bsf);
     ff_dovi_ctx_unref(&ctx->dovi);
     return 0;
@@ -1229,6 +1231,12 @@ static av_cold int aom_init(AVCodecContext *avctx,
            return ret;
     }
 
+    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+        ctx->recon_frame = av_frame_alloc();
+        if (!ctx->recon_frame)
+            return AVERROR(ENOMEM);
+    }
+
     AVCPBProperties *cpb_props = ff_encode_add_cpb_side_data(avctx);
     if (!cpb_props)
         return AVERROR(ENOMEM);
@@ -1682,43 +1690,57 @@ static int aom_encode(AVCodecContext *avctx, AVPacket *pkt,
     *got_packet = !!coded_size;
 
     if (*got_packet && avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
-        AVCodecInternal *avci = avctx->internal;
         struct aom_image img;
 
-        av_frame_unref(avci->recon_frame);
+        av_frame_unref(ctx->recon_frame);
 
         res = codecctl_imgp(avctx, AV1_GET_NEW_FRAME_IMAGE, &img);
         if (res < 0)
             return res;
 
-        avci->recon_frame->format = aomfmt_to_pixfmt(&img);
-        if (avci->recon_frame->format == AV_PIX_FMT_NONE) {
+        ctx->recon_frame->format = aomfmt_to_pixfmt(&img);
+        if (ctx->recon_frame->format == AV_PIX_FMT_NONE) {
             av_log(ctx, AV_LOG_ERROR,
                    "Unhandled reconstructed frame colorspace: %d\n",
                    img.fmt);
             return AVERROR(ENOSYS);
         }
 
-        avci->recon_frame->width  = img.d_w;
-        avci->recon_frame->height = img.d_h;
+        ctx->recon_frame->width  = img.d_w;
+        ctx->recon_frame->height = img.d_h;
+        ctx->recon_frame->pts       =
+        ctx->recon_frame->pkt_dts   = pkt->pts;
+        ctx->recon_frame->time_base = avctx->time_base;
 
-        res = av_frame_get_buffer(avci->recon_frame, 0);
+        res = av_frame_get_buffer(ctx->recon_frame, 0);
         if (res < 0)
             return res;
 
         if ((img.fmt & AOM_IMG_FMT_HIGHBITDEPTH) && img.bit_depth == 8)
-            ff_aom_image_copy_16_to_8(avci->recon_frame, &img);
+            ff_aom_image_copy_16_to_8(ctx->recon_frame, &img);
         else {
             const uint8_t *planes[4] = { img.planes[0], img.planes[1], img.planes[2] };
             const int      stride[4] = { img.stride[0], img.stride[1], img.stride[2] };
 
-            av_image_copy(avci->recon_frame->data, avci->recon_frame->linesize, planes,
-                          stride, avci->recon_frame->format, img.d_w, img.d_h);
+            av_image_copy(ctx->recon_frame->data, ctx->recon_frame->linesize, planes,
+                          stride, ctx->recon_frame->format, img.d_w, img.d_h);
         }
     }
 
     return 0;
 }
+
+static int aom_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+{
+    AOMContext *ctx = avctx->priv_data;
+
+    if (!ctx->recon_frame->buf[0])
+        return AVERROR(EAGAIN);
+
+    av_frame_move_ref(frame, ctx->recon_frame);
+
+    return 0;
+};
 
 static const enum AVPixelFormat av1_pix_fmts[] = {
     AV_PIX_FMT_YUV420P,
@@ -1964,6 +1986,7 @@ const FFCodec ff_libaom_av1_encoder = {
     .init           = av1_init,
     .reconf         = av1_reconf,
     FF_CODEC_ENCODE_CB(aom_encode),
+    FF_CODEC_RECON_RECEIVE_FRAME_CB(aom_receive_frame),
     .close          = aom_free,
     .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE |
                       FF_CODEC_CAP_INIT_CLEANUP |
