@@ -489,6 +489,19 @@ int sch_enc_receive(Scheduler *sch, unsigned enc_idx, struct AVFrame *frame);
 int sch_enc_send   (Scheduler *sch, unsigned enc_idx, struct AVPacket *pkt);
 
 /**
+ * Called by encoder tasks to send reconstructed frames from encoded packets
+ * downstream.
+ *
+ * @param enc_idx Encoder index previously returned by sch_add_enc().
+ * @param frame   An reconstructed frame; it will be consumed and cleared by this
+ *                function on success.
+ *
+ * @retval 0     success
+ * @retval "<0"  Error code.
+ */
+int sch_enc_send_frame(Scheduler *sch, unsigned enc_idx, struct AVFrame *frame);
+
+/**
  * Called by muxer tasks to obtain packets for muxing. Will wait for a packet
  * for any muxed stream to become available and return it in pkt.
  *
