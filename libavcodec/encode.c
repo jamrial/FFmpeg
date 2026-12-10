@@ -964,7 +964,12 @@ int ff_encode_preinit(AVCodecContext *avctx)
             return AVERROR(ENOMEM);
     }
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
+        if ((avctx->flags & CODEC_FLAG_RECON_FRAME) == CODEC_FLAG_RECON_FRAME) {
+            av_log(avctx, AV_LOG_ERROR, "Only one of recon_frame or recon_frame_reordered "
+                                        "may be requested\n");
+            return AVERROR(EINVAL);
+        }
         if (!(avctx->codec->capabilities & AV_CODEC_CAP_ENCODER_RECON_FRAME)) {
             av_log(avctx, AV_LOG_ERROR, "Reconstructed frame output requested "
                    "from an encoder not supporting it\n");
@@ -1032,7 +1037,7 @@ int ff_encode_receive_frame(AVCodecContext *avctx, AVFrame *frame)
     const FFCodec *const codec = ffcodec(avctx->codec);
     int ret = 0;
 
-    if (!(avctx->flags & AV_CODEC_FLAG_RECON_FRAME))
+    if (!(avctx->flags & CODEC_FLAG_RECON_FRAME))
         return AVERROR(EINVAL);
     av_assert0(codec->cbd_type == FF_CODEC_CB_TYPE_RECEIVE_FRAME);
 

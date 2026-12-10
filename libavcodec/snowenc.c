@@ -306,7 +306,7 @@ static av_cold int encode_init(AVCodecContext *avctx)
         }
     }
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
         enc->recon_frame = av_frame_alloc();
         if (!enc->recon_frame)
             return AVERROR(ENOMEM);
@@ -2083,7 +2083,7 @@ redo_frame:
                                   enc->encoding_error,
                                   (s->avctx->flags&AV_CODEC_FLAG_PSNR) ? SNOW_MAX_PLANES : 0,
                                   s->current_picture->pict_type);
-    if (s->avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (s->avctx->flags & CODEC_FLAG_RECON_FRAME) {
         av_frame_replace(enc->recon_frame, s->current_picture);
     }
 

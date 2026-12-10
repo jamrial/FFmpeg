@@ -58,10 +58,15 @@
 typedef struct X264Opaque {
     int64_t wallclock;
     int64_t duration;
+    int idx;
 
     void        *frame_opaque;
     AVBufferRef *frame_opaque_ref;
 } X264Opaque;
+
+typedef struct X264Recon {
+    AVFrame *frame;
+} X264Recon;
 
 typedef struct X264Context {
     AVClass        *class;
@@ -120,6 +125,8 @@ typedef struct X264Context {
 
     int nb_reordered_opaque, next_reordered_opaque;
     X264Opaque *reordered_opaque;
+    int nb_reordered_recon, next_reordered_recon;
+    X264Recon *reordered_recon;
     int pic_struct;
     int field_order_warned;
 
@@ -584,7 +591,7 @@ static int setup_frame(AVCodecContext *ctx, const AVFrame *frame,
 
     pic->opaque = opaque;
 
-    x4->next_reordered_opaque++;
+    opaque->idx = x4->next_reordered_opaque++;
     x4->next_reordered_opaque %= x4->nb_reordered_opaque;
 
     switch (frame->pict_type) {
@@ -728,7 +735,7 @@ static int X264_frame(AVCodecContext *ctx, AVPacket *pkt, const AVFrame *frame,
         if (x264_encoder_encode(x4->enc, &nal, &nnal, pic_in, &pic_out) < 0)
             return AVERROR_EXTERNAL;
 
-        if (nnal && (ctx->flags & AV_CODEC_FLAG_RECON_FRAME)) {
+        if (nnal && (ctx->flags & CODEC_FLAG_RECON_FRAME)) {
             av_frame_unref(x4->recon_frame);
 
             x4->recon_frame->format = csp_to_pixfmt(pic_out.img.i_csp);
@@ -773,6 +780,11 @@ static int X264_frame(AVCodecContext *ctx, AVPacket *pkt, const AVFrame *frame,
         wallclock = out_opaque->wallclock;
         pkt->duration = out_opaque->duration;
 
+        if (ctx->flags & AV_CODEC_FLAG_RECON_FRAME_REORDERED) {
+            X264Recon *recon = &x4->reordered_recon[out_opaque->idx];
+            av_frame_unref(recon->frame);
+            av_frame_move_ref(recon->frame, x4->recon_frame);
+        }
         if (ctx->flags & AV_CODEC_FLAG_COPY_OPAQUE) {
             pkt->opaque                  = out_opaque->frame_opaque;
             pkt->opaque_ref              = out_opaque->frame_opaque_ref;
@@ -849,10 +861,15 @@ static int X264_frame(AVCodecContext *ctx, AVPacket *pkt, const AVFrame *frame,
 static int X264_receive_frame(AVCodecContext *ctx, AVFrame *frame)
 {
     X264Context *x4 = ctx->priv_data;
-    AVFrame *recon_frame = x4->recon_frame;
+    X264Recon *recon = &x4->reordered_recon[x4->next_reordered_recon];
+    AVFrame *recon_frame =
+        (ctx->flags & AV_CODEC_FLAG_RECON_FRAME_REORDERED) ? recon->frame : x4->recon_frame;
 
     if (!recon_frame->buf[0])
         return AVERROR(EAGAIN);
+
+    x4->next_reordered_recon++;
+    x4->next_reordered_recon %= x4->nb_reordered_recon;
 
     av_frame_move_ref(frame, recon_frame);
 
@@ -883,6 +900,9 @@ static av_cold int X264_close(AVCodecContext *avctx)
         opaque_uninit(&x4->reordered_opaque[i]);
     av_freep(&x4->reordered_opaque);
 
+    for (int i = 0; i < x4->nb_reordered_recon; i++)
+        av_frame_free(&x4->reordered_recon[i].frame);
+    av_freep(&x4->reordered_recon);
     av_frame_free(&x4->recon_frame);
 
 #if X264_BUILD >= 161
@@ -1469,7 +1489,7 @@ static av_cold int X264_init(AVCodecContext *avctx)
     if (avctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER)
         x4->params.b_repeat_headers = 0;
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME)
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME)
         x4->params.b_full_recon = 1;
 
     if(x4->x264opts){
@@ -1586,7 +1606,19 @@ static av_cold int X264_init(AVCodecContext *avctx)
         return AVERROR(ENOMEM);
     }
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
+        x4->reordered_recon = av_calloc(x4->nb_reordered_opaque,
+                                        sizeof(*x4->reordered_recon));
+        if (!x4->reordered_recon)
+            return AVERROR(ENOMEM);
+        for (int i = 0; i < x4->nb_reordered_opaque; i++) {
+            X264Recon *reordered_recon = &x4->reordered_recon[i];
+
+            reordered_recon->frame = av_frame_alloc();
+            if (!reordered_recon->frame)
+                return AVERROR(ENOMEM);
+            x4->nb_reordered_recon++;
+        }
         x4->recon_frame = av_frame_alloc();
         if (!x4->recon_frame)
             return AVERROR(ENOMEM);

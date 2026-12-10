@@ -204,7 +204,7 @@ static av_cold int librav1e_encode_init(AVCodecContext *avctx)
     if (!ctx->frame)
         return AVERROR(ENOMEM);
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
         ctx->recon_frame = av_frame_alloc();
         if (!ctx->recon_frame)
             return AVERROR(ENOMEM);
@@ -584,7 +584,7 @@ retry:
 
     frame_data_free(fd);
 
-    if (avctx->flags & AV_CODEC_FLAG_RECON_FRAME) {
+    if (avctx->flags & CODEC_FLAG_RECON_FRAME) {
         AVFrame *frame = ctx->recon_frame;
         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(avctx->pix_fmt);
 
