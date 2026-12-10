@@ -714,6 +714,10 @@ extern int        nb_filtergraphs;
 extern Decoder     **decoders;
 extern int        nb_decoders;
 
+// Pointers to encoders that export reconstructed frames (not standalone)
+extern Encoder     **encoders;
+extern int        nb_encoders;
+
 extern char *vstats_filename;
 
 extern float dts_delta_threshold;
@@ -836,6 +840,11 @@ AVBufferRef *hw_device_for_filter(void);
 int dec_create(const OptionsContext *o, const char *arg, Scheduler *sch);
 
 /**
+ * Make an encoder output reconstructed frames.
+ */
+int enc_recon_frame_init(const OptionsContext *o, const char *arg, Scheduler *sch);
+
+/**
  * @param dec_opts Dictionary filled with decoder options. Its ownership
  *                 is transferred to the decoder.
  * @param param_out If non-NULL, media properties after opening the decoder
@@ -856,6 +865,15 @@ void dec_free(Decoder **pdec);
  */
 int dec_filter_add(Decoder *dec, InputFilter *ifilter, InputFilterOptions *opts,
                    const ViewSpecifier *vs, SchedulerNode *src);
+
+/*
+ * Called by filters to connect encoder's reconstructed frame output to given
+ * filtergraph input.
+ *
+ * @param opts filtergraph input options, to be filled by this function
+ */
+int enc_filter_add(Encoder *enc, InputFilter *ifilter, InputFilterOptions *opts,
+                   SchedulerNode *src);
 
 /*
  * For multiview video, request output of the view(s) determined by vs.

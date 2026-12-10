@@ -145,6 +145,9 @@ typedef struct SchEnc {
 
     // temporary storage used by sch_enc_send()
     AVPacket           *send_pkt;
+
+    // temporary storage used by sch_dec_send_frame()
+    AVFrame            *send_frame;
 } SchEnc;
 
 typedef struct SchDemuxStream {
@@ -530,6 +533,7 @@ void sch_free(Scheduler **psch)
         tq_free(&enc->queue);
 
         av_packet_free(&enc->send_pkt);
+        av_frame_free(&enc->send_frame);
 
         av_freep(&enc->dst);
         av_freep(&enc->dst_finished);
@@ -803,6 +807,9 @@ int sch_add_enc(Scheduler *sch, SchThreadFunc func, void *ctx,
 
     enc->send_pkt = av_packet_alloc();
     if (!enc->send_pkt)
+        return AVERROR(ENOMEM);
+    enc->send_frame = av_frame_alloc();
+    if (!enc->send_frame)
         return AVERROR(ENOMEM);
 
     ret = queue_alloc(&enc->queue, 1, 0, QUEUE_FRAMES);
@@ -1081,6 +1088,17 @@ int sch_connect(Scheduler *sch, SchedulerNode src, SchedulerNode dst)
             av_assert0(!dec->src.type);
             dec->src = src;
 
+            break;
+            }
+        case SCH_NODE_TYPE_FILTER_IN: {
+            SchFilterIn *fi;
+
+            av_assert0(dst.idx < sch->nb_filters &&
+                       dst.idx_stream < sch->filters[dst.idx].nb_inputs);
+            fi = &sch->filters[dst.idx].inputs[dst.idx_stream];
+
+            av_assert0(!fi->src.type);
+            fi->src = src;
             break;
             }
         default: av_assert0(0);
@@ -2358,19 +2376,22 @@ int sch_enc_receive(Scheduler *sch, unsigned enc_idx, AVFrame *frame)
 }
 
 static int enc_send_to_dst(Scheduler *sch, const SchedulerNode dst,
-                           uint8_t *dst_finished, AVPacket *pkt)
+                           uint8_t *dst_finished, AVPacket *pkt, AVFrame *frame)
 {
     int ret;
 
     if (*dst_finished)
         return AVERROR_EOF;
 
-    if (!pkt)
+    if (!pkt && !frame)
         goto finish;
 
-    ret = (dst.type == SCH_NODE_TYPE_MUX) ?
-          send_to_mux(sch, &sch->mux[dst.idx], dst.idx_stream, pkt) :
-          tq_send(sch->dec[dst.idx].queue, 0, pkt);
+    if (dst.type == SCH_NODE_TYPE_MUX)
+        ret = send_to_mux(sch, &sch->mux[dst.idx], dst.idx_stream, pkt);
+    else if (dst.type == SCH_NODE_TYPE_FILTER_IN)
+        ret = send_to_filter(sch, &sch->filters[dst.idx], dst.idx_stream, frame);
+    else
+        ret = tq_send(sch->dec[dst.idx].queue, 0, pkt);
     if (ret == AVERROR_EOF)
         goto finish;
 
@@ -2379,6 +2400,8 @@ static int enc_send_to_dst(Scheduler *sch, const SchedulerNode dst,
 finish:
     if (dst.type == SCH_NODE_TYPE_MUX)
         send_to_mux(sch, &sch->mux[dst.idx], dst.idx_stream, NULL);
+    else if (dst.type == SCH_NODE_TYPE_FILTER_IN)
+        send_to_filter(sch, &sch->filters[dst.idx], dst.idx_stream, NULL);
     else
         tq_send_finish(sch->dec[dst.idx].queue, 0);
 
@@ -2399,6 +2422,9 @@ int sch_enc_send(Scheduler *sch, unsigned enc_idx, AVPacket *pkt)
         uint8_t *finished = &enc->dst_finished[i];
         AVPacket *to_send = pkt;
 
+        if (enc->dst[i].type == SCH_NODE_TYPE_FILTER_IN)
+            continue;
+
         // sending a packet consumes it, so make a temporary reference if needed
         if (i < enc->nb_dst - 1) {
             to_send = enc->send_pkt;
@@ -2408,9 +2434,48 @@ int sch_enc_send(Scheduler *sch, unsigned enc_idx, AVPacket *pkt)
                 return ret;
         }
 
-        ret = enc_send_to_dst(sch, enc->dst[i], finished, to_send);
+        ret = enc_send_to_dst(sch, enc->dst[i], finished, to_send, NULL);
         if (ret < 0) {
             av_packet_unref(to_send);
+            if (ret == AVERROR_EOF)
+                continue;
+            return ret;
+        }
+    }
+
+    return 0;
+}
+
+int sch_enc_send_frame(Scheduler *sch, unsigned enc_idx, AVFrame *frame)
+{
+    SchEnc *enc;
+    int ret;
+
+    av_assert0(enc_idx < sch->nb_enc);
+    enc = &sch->enc[enc_idx];
+
+    for (unsigned i = 0; i < enc->nb_dst; i++) {
+        uint8_t *finished = &enc->dst_finished[i];
+        AVFrame *to_send  = frame;
+
+        if (enc->dst[i].type != SCH_NODE_TYPE_FILTER_IN)
+            continue;
+
+        // sending a frame consumes it, so make a temporary reference if needed
+        if (i < enc->nb_dst - 1) {
+            to_send = enc->send_frame;
+
+            // frame may sometimes contain props only,
+            // e.g. to signal EOF timestamp
+            ret = frame->buf[0] ? av_frame_ref(to_send, frame) :
+                                  av_frame_copy_props(to_send, frame);
+            if (ret < 0)
+                return ret;
+        }
+
+        ret = enc_send_to_dst(sch, enc->dst[i], finished, NULL, to_send);
+        if (ret < 0) {
+            av_frame_unref(to_send);
             if (ret == AVERROR_EOF)
                 continue;
             return ret;
@@ -2428,7 +2493,7 @@ static int enc_done(Scheduler *sch, unsigned enc_idx)
     tq_receive_finish(enc->queue, 0);
 
     for (unsigned i = 0; i < enc->nb_dst; i++) {
-        int err = enc_send_to_dst(sch, enc->dst[i], &enc->dst_finished[i], NULL);
+        int err = enc_send_to_dst(sch, enc->dst[i], &enc->dst_finished[i], NULL, NULL);
         if (err < 0 && err != AVERROR_EOF)
             ret = err_merge(ret, err);
     }

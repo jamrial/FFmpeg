@@ -750,6 +750,38 @@ static int ifilter_bind_dec(InputFilterPriv *ifp, Decoder *dec,
     return 0;
 }
 
+static int ifilter_bind_enc(InputFilterPriv *ifp, Encoder *enc)
+{
+    FilterGraphPriv *fgp = fgp_from_fg(ifp->ifilter.graph);
+    SchedulerNode src;
+    int ret;
+
+    av_assert0(!ifp->bound);
+    ifp->bound = 1;
+
+    if (ifp->ifilter.type != enc->enc_ctx->codec_type) {
+        av_log(fgp, AV_LOG_ERROR, "Tried to connect %s encoder to %s filtergraph input\n",
+               av_get_media_type_string(enc->enc_ctx->codec_type), av_get_media_type_string(ifp->ifilter.type));
+        return AVERROR(EINVAL);
+    }
+
+    ifp->type_src = ifp->ifilter.type;
+
+    ret = enc_filter_add(enc, &ifp->ifilter, &ifp->opts, &src);
+    if (ret < 0)
+        return ret;
+
+    ifp->ifilter.input_name = av_strdup(ifp->opts.name);
+    if (!ifp->ifilter.input_name)
+        return AVERROR(EINVAL);
+
+    ret = sch_connect(fgp->sch, src, SCH_FILTER_IN(fgp->sch_idx, ifp->ifilter.index));
+    if (ret < 0)
+        return ret;
+
+    return 0;
+}
+
 static int set_channel_layout(OutputFilterPriv *f, const AVChannelLayout *layouts_allowed,
                               const AVChannelLayout *layout_requested)
 {
@@ -1277,6 +1309,22 @@ static int fg_complex_bind_input(FilterGraph *fg, InputFilter *ifilter)
         ret = ifilter_bind_dec(ifp, decoders[dec_idx], &vs);
         if (ret < 0)
             av_log(fg, AV_LOG_ERROR, "Error binding a decoder to filtergraph input %s\n",
+                   ifilter->name);
+        return ret;
+    } else if (ifilter->linklabel && !strncmp(ifilter->linklabel, "recon:", 4)) {
+        // bind to a encoder's reconstructed frame output
+        int enc_idx;
+
+        enc_idx = strtol(ifilter->linklabel + 4, &p, 0);
+        if (enc_idx < 0 || enc_idx >= nb_encoders) {
+            av_log(fg, AV_LOG_ERROR, "Invalid encoder index %d in filtergraph description %s\n",
+                   enc_idx, fg->graph_desc);
+            return AVERROR(EINVAL);
+        }
+
+        ret = ifilter_bind_enc(ifp, encoders[enc_idx]);
+        if (ret < 0)
+            av_log(fg, AV_LOG_ERROR, "Error binding an encoder to filtergraph input %s\n",
                    ifilter->name);
         return ret;
     } else if (ifilter->linklabel) {

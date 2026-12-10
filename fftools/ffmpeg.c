@@ -114,6 +114,9 @@ int        nb_filtergraphs;
 Decoder     **decoders;
 int        nb_decoders;
 
+Encoder     **encoders;
+int        nb_encoders;
+
 #if HAVE_TERMIOS_H
 
 /* init terminal so that we can grab keys */
@@ -340,6 +343,8 @@ static void ffmpeg_cleanup(int ret)
     for (int i = 0; i < nb_decoders; i++)
         dec_free(&decoders[i]);
     av_freep(&decoders);
+
+    av_freep(&encoders);
 
     if (vstats_file) {
         if (fclose(vstats_file))

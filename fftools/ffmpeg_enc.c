@@ -55,6 +55,8 @@ typedef struct EncoderPriv {
 
     Scheduler      *sch;
     unsigned        sch_idx;
+
+    AVFrame *recon_frame;
 } EncoderPriv;
 
 static EncoderPriv *ep_from_enc(Encoder *enc)
@@ -71,6 +73,7 @@ typedef struct EncoderThread {
 void enc_free(Encoder **penc)
 {
     Encoder *enc = *penc;
+    EncoderPriv *ep = ep_from_enc(enc);
 
     if (!enc)
         return;
@@ -78,6 +81,7 @@ void enc_free(Encoder **penc)
     if (enc->enc_ctx)
         av_freep(&enc->enc_ctx->stats_in);
     avcodec_free_context(&enc->enc_ctx);
+    av_frame_free(&ep->recon_frame);
 
     av_freep(penc);
 }
@@ -106,6 +110,10 @@ int enc_alloc(Encoder **penc, const AVCodec *codec,
 
     ep = av_mallocz(sizeof(*ep));
     if (!ep)
+        return AVERROR(ENOMEM);
+
+    ep->recon_frame = av_frame_alloc();
+    if (!ep->recon_frame)
         return AVERROR(ENOMEM);
 
     ep->e.class    = &enc_class;
@@ -601,6 +609,44 @@ static int update_video_stats(OutputStream *ost, const AVPacket *pkt, int write_
     return 0;
 }
 
+static int recon_frame(OutputStream *ost, int eof)
+{
+    Encoder            *e = ost->enc;
+    EncoderPriv       *ep = ep_from_enc(e);
+    AVCodecContext   *enc = e->enc_ctx;
+    const char *type_desc = av_get_media_type_string(enc->codec_type);
+    int ret;
+
+    while (1) {
+        av_frame_unref(ep->recon_frame);
+        ret = avcodec_receive_frame(enc, ep->recon_frame);
+        if (ret == AVERROR(EAGAIN)) {
+            av_assert0(!eof); // should never happen during flushing
+            return 0;
+        } else if (ret < 0) {
+            if (ret != AVERROR_EOF)
+                av_log(e, AV_LOG_ERROR, "fetching %s reconstructed frame failed\n", type_desc);
+            return ret;
+        }
+
+        if (debug_ts) {
+            av_log(e, AV_LOG_INFO, "encoder (recon frame) -> type:%s "
+                   "frame_pts:%s frame_pts_time:%s duration:%s duration_time:%s\n",
+                   type_desc,
+                   av_ts2str(ep->recon_frame->pts),
+                   av_ts2timestr(ep->recon_frame->pts, &ep->recon_frame->time_base),
+                   av_ts2str(ep->recon_frame->duration),
+                   av_ts2timestr(ep->recon_frame->duration, &ep->recon_frame->time_base));
+        }
+
+        ret = sch_enc_send_frame(ep->sch, ep->sch_idx, ep->recon_frame);
+        if (ret < 0) {
+            av_frame_unref(ep->recon_frame);
+            return ret;
+        }
+    }
+}
+
 static int encode_frame(OutputFile *of, OutputStream *ost, AVFrame *frame,
                         AVPacket *pkt)
 {
@@ -668,7 +714,8 @@ static int encode_frame(OutputFile *of, OutputStream *ost, AVFrame *frame,
         } else if (ret < 0) {
             if (ret != AVERROR_EOF)
                 av_log(e, AV_LOG_ERROR, "%s encoding failed\n", type_desc);
-            return ret;
+            return (ret == AVERROR_EOF && (enc->flags & AV_CODEC_FLAG_RECON_FRAME_REORDERED))
+                   ? recon_frame(ost, 1) : ret;
         }
 
         fd = packet_data(pkt);
@@ -718,6 +765,12 @@ static int encode_frame(OutputFile *of, OutputStream *ost, AVFrame *frame,
         if (ret < 0) {
             av_packet_unref(pkt);
             return ret;
+        }
+
+        if (enc->flags & AV_CODEC_FLAG_RECON_FRAME_REORDERED) {
+            ret = recon_frame(ost, 0);
+            if (ret < 0 && ret != AVERROR_EOF)
+                return ret;
         }
     }
 
@@ -934,4 +987,65 @@ int enc_loopback(Encoder *enc)
     EncoderPriv *ep = ep_from_enc(enc);
     ep->attach_par = 1;
     return ep->sch_idx;
+}
+
+int enc_recon_frame_init(const OptionsContext *o, const char *arg, Scheduler *sch)
+{
+    OutputFile      *of;
+    OutputStream    *ost;
+    Encoder         *enc;
+    int of_index, ost_index;
+    char *p;
+
+    int ret;
+
+    ret = GROW_ARRAY(encoders, nb_encoders);
+    if (ret < 0)
+        return ret;
+
+    of_index = strtol(arg, &p, 0);
+    if (of_index < 0 || of_index >= nb_output_files) {
+        av_log(NULL, AV_LOG_ERROR, "Invalid output file index '%d' in %s\n", of_index, arg);
+        return AVERROR(EINVAL);
+    }
+    of = output_files[of_index];
+
+    ost_index = strtol(p + 1, NULL, 0);
+    if (ost_index < 0 || ost_index >= of->nb_streams) {
+        av_log(NULL, AV_LOG_ERROR, "Invalid output stream index '%d' in %s\n", ost_index, arg);
+        return AVERROR(EINVAL);
+    }
+    ost = of->streams[ost_index];
+
+    if (!ost->enc) {
+        av_log(NULL, AV_LOG_ERROR, "Output stream %s has no encoder\n", arg);
+        return AVERROR(EINVAL);
+    }
+
+    enc = ost->enc;
+    if (!(enc->enc_ctx->codec->capabilities & AV_CODEC_CAP_ENCODER_RECON_FRAME)) {
+        av_log(enc, AV_LOG_ERROR, "Output encoder %s does not export reconstructed frames\n", arg);
+        return AVERROR(EINVAL);
+    }
+
+    enc->enc_ctx->flags |= AV_CODEC_FLAG_RECON_FRAME_REORDERED;
+
+    encoders[nb_encoders - 1] = enc;
+
+    return 0;
+}
+
+int enc_filter_add(Encoder *enc, InputFilter *ifilter, InputFilterOptions *opts,
+                   SchedulerNode *src)
+{
+    EncoderPriv *ep = ep_from_enc(enc);
+    char name[16];
+
+    snprintf(name, sizeof(name), "recon%d", ep->sch_idx);
+    opts->name = av_strdup(name);
+    if (!opts->name)
+        return AVERROR(ENOMEM);
+
+    *src = SCH_ENC(ep->sch_idx);
+    return 0;
 }

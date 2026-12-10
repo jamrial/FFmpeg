@@ -1344,12 +1344,14 @@ enum OptGroup {
     GROUP_OUTFILE,
     GROUP_INFILE,
     GROUP_DECODER,
+    GROUP_RECONSTRUCTED,
 };
 
 static const OptionGroupDef groups[] = {
     [GROUP_OUTFILE] = { "output url",  NULL, OPT_OUTPUT },
     [GROUP_INFILE]  = { "input url",   "i",  OPT_INPUT },
     [GROUP_DECODER] = { "loopback decoder", "dec", OPT_DECODER },
+    [GROUP_RECONSTRUCTED] = { "reconstructed frame decoder", "recon", 0 },
 };
 
 static int open_files(OptionGroupList *l, const char *inout, Scheduler *sch,
@@ -1440,6 +1442,13 @@ int ffmpeg_parse_options(int argc, char **argv, Scheduler *sch)
     ret = open_files(&octx.groups[GROUP_DECODER], "decoder", sch, dec_create);
     if (ret < 0) {
         errmsg = "creating loopback decoders";
+        goto fail;
+    }
+
+    /* create reconstructed frame filters */
+    ret = open_files(&octx.groups[GROUP_RECONSTRUCTED], "reconstructed", sch, enc_recon_frame_init);
+    if (ret < 0) {
+        errmsg = "creating reconstructed frame output";
         goto fail;
     }
 
