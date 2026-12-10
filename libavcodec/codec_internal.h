@@ -105,7 +105,7 @@ struct AVDictionary;
 struct AVSubtitle;
 struct AVPacket;
 
-enum FFCodecType {
+enum FFDecCodecType {
     /* The codec is a decoder using the decode callback;
      * audio and video codecs only. */
     FF_CODEC_CB_TYPE_DECODE,
@@ -115,6 +115,8 @@ enum FFCodecType {
     /* The codec is a decoder using the receive_frame callback;
      * audio and video codecs only. */
     FF_CODEC_CB_TYPE_RECEIVE_FRAME,
+};
+enum FFEncCodecType {
     /* The codec is an encoder using the encode callback;
      * audio and video codecs only. */
     FF_CODEC_CB_TYPE_ENCODE,
@@ -131,11 +133,6 @@ typedef struct FFCodec {
      * The public AVCodec. See codec.h for it.
      */
     AVCodec p;
-
-    /**
-     * Internal codec capabilities FF_CODEC_CAP_*.
-     */
-    unsigned caps_internal:24;
 
     /**
      * Is this a decoder?
@@ -155,19 +152,28 @@ typedef struct FFCodec {
     unsigned alpha_modes:2;
 
     /**
+     * This field determines the exact callback cb implemented by the codec.
+     * cbd_type uses enum FFDecCodecType values.
+     */
+    unsigned cbd_type:2;
+    /**
+     * This field determines the exact callback cb implemented by the codec.
+     * cbe_type uses enum FFEncCodecType values.
+     */
+    unsigned cbe_type:2;
+
+    /**
+     * Internal codec capabilities FF_CODEC_CAP_*.
+     */
+    unsigned caps_internal:23;
+
+    /**
      * This field determines the chroma sample locations supported by an
      * encoder, terminated by AVCHROMA_LOC_UNSPECIFIED. Only needs to be set
      * by encoders whose format defines the chroma siting, a NULL list means
      * the encoder accepts whatever it is given.
      */
     const enum AVChromaLocation *chroma_locations;
-
-    /**
-     * This field determines the type of the codec (decoder/encoder)
-     * and also the exact callback cb implemented by the codec.
-     * cb_type uses enum FFCodecType values.
-     */
-    unsigned cb_type:3;
 
     int priv_data_size;
     /**
@@ -238,6 +244,8 @@ typedef struct FFCodec {
          *                            non-empty packet was returned in avpkt.
          * @return 0 on success, negative error code on failure
          */
+    } cbd;
+    union {
         int (*encode)(struct AVCodecContext *avctx, struct AVPacket *avpkt,
                       const struct AVFrame *frame, int *got_packet_ptr);
         /**
@@ -254,7 +262,7 @@ typedef struct FFCodec {
          * It should call ff_encode_get_frame() to obtain input data.
          */
         int (*receive_packet)(struct AVCodecContext *avctx, struct AVPacket *avpkt);
-    } cb;
+    } cbe;
 
     int (*close)(struct AVCodecContext *);
 
@@ -381,28 +389,28 @@ int ff_default_get_supported_config(const struct AVCodecContext *avctx,
 
 #define FF_CODEC_DECODE_CB(func)                          \
     .is_decoder        = 1,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_DECODE,         \
-    .cb.decode         = (func)
+    .cbd_type          = FF_CODEC_CB_TYPE_DECODE,         \
+    .cbd.decode        = (func)
 #define FF_CODEC_DECODE_SUB_CB(func)                      \
     .is_decoder        = 1,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_DECODE_SUB,     \
-    .cb.decode_sub     = (func)
+    .cbd_type          = FF_CODEC_CB_TYPE_DECODE_SUB,     \
+    .cbd.decode_sub    = (func)
 #define FF_CODEC_RECEIVE_FRAME_CB(func)                   \
     .is_decoder        = 1,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_RECEIVE_FRAME,  \
-    .cb.receive_frame  = (func)
+    .cbd_type          = FF_CODEC_CB_TYPE_RECEIVE_FRAME,  \
+    .cbd.receive_frame = (func)
 #define FF_CODEC_ENCODE_CB(func)                          \
     .is_decoder        = 0,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_ENCODE,         \
-    .cb.encode         = (func)
+    .cbe_type          = FF_CODEC_CB_TYPE_ENCODE,         \
+    .cbe.encode        = (func)
 #define FF_CODEC_ENCODE_SUB_CB(func)                      \
     .is_decoder        = 0,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_ENCODE_SUB,     \
-    .cb.encode_sub     = (func)
+    .cbe_type          = FF_CODEC_CB_TYPE_ENCODE_SUB,     \
+    .cbe.encode_sub    = (func)
 #define FF_CODEC_RECEIVE_PACKET_CB(func)                  \
     .is_decoder        = 0,                               \
-    .cb_type           = FF_CODEC_CB_TYPE_RECEIVE_PACKET, \
-    .cb.receive_packet = (func)
+    .cbe_type           = FF_CODEC_CB_TYPE_RECEIVE_PACKET,\
+    .cbe.receive_packet = (func)
 
 #define CODEC_CH_LAYOUTS(...) CODEC_CH_LAYOUTS_ARRAY(((const AVChannelLayout[]) { __VA_ARGS__, { 0 } }))
 #define CODEC_CH_LAYOUTS_ARRAY(array) CODEC_ARRAY(ch_layouts, (array))
